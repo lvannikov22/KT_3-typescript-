@@ -1,0 +1,149 @@
+type Currency = "RUB";
+
+type Money = {
+  amount: number;
+  currency: Currency;
+};
+
+type InvoiceStatus = "draft" | "issued" | "paid" | "void";
+
+type PaymentResult =
+  | { ok: true; paidAt: string }
+  | { ok: false; reason: "declined" | "network_error" };
+
+// скидки
+type Discount =
+  | { kind: "percent"; value: number }
+  | { kind: "fixed"; valueRub: number };
+
+interface PaymentMethod {
+  pay(invoice: Invoice, amount: Money): PaymentResult;
+}
+
+interface Billable {
+  title: string;
+  total(): Money;
+}
+
+// 
+
+abstract class InvoiceLine implements Billable {
+  public readonly title: string;
+
+  protected constructor(title: string, protected readonly qty: number) {
+    this.title = title;
+  }
+
+  protected abstract unitPrice(): Money;
+
+  public total(): Money {
+    const price = this.unitPrice();
+    return { amount: price.amount * this.qty, currency: price.currency };
+  }
+}
+
+// 
+
+class LaborLine extends InvoiceLine {
+  constructor(
+    title: string,
+    qtyHours: number,
+    private readonly rubPerHour: number
+  ) {
+    super(title, qtyHours);
+  }
+
+  protected unitPrice(): Money {
+    return { amount: this.rubPerHour, currency: "RUB" };
+  }
+}
+
+// счет
+
+class Invoice {
+  private status: InvoiceStatus = "draft";
+  private discount?: Discount;
+
+  constructor(
+    public readonly id: string,
+    private readonly lines: Billable[]
+  ) {}
+
+  public issue(): void {
+    if (this.status !== "draft") {
+      throw new Error("Можно выставить только из черновика");
+    }
+    this.status = "issued";
+  }
+
+  public markPaid(): void {
+    if (this.status !== "issued") {
+      throw new Error("Можно отметить как оплаченный только выставленный счёт");
+    }
+    this.status = "paid";
+  }
+
+  public getStatus(): InvoiceStatus {
+    return this.status;
+  }
+
+  public getLines(): readonly Billable[] {
+    return [...this.lines];
+  }
+
+  public setDiscount(discount: Discount): void {
+    this.discount = discount;
+  }
+
+  public getDiscount(): Discount | undefined {
+    return this.discount;
+  }
+}
+
+//оплата
+
+class CashPayment implements PaymentMethod {
+  pay(invoice: Invoice, amount: Money): PaymentResult {
+    if (invoice.getStatus() !== "issued") {
+      return { ok: false, reason: "declined" };
+    }
+    return { ok: true, paidAt: new Date().toISOString() };
+  }
+}
+
+// калькулятор 
+
+class InvoiceCalculator {
+  sum(lines: readonly Billable[], discount?: Discount): Money {
+
+    const subtotal = lines.reduce(
+      (acc, line) => {
+        const lineTotal = line.total();
+        return {
+          amount: acc.amount + lineTotal.amount,
+          currency: "RUB" as Currency,
+        };
+      },
+      { amount: 0, currency: "RUB" as Currency }
+    );
+
+    if (!discount) {
+      return subtotal;
+    }
+
+  //скидки
+    let discountAmount: number;
+
+    if (discount.kind === "percent") {
+      // Процентная скидка
+      discountAmount = (subtotal.amount * discount.value) / 100;
+    } else {
+      discountAmount = discount.valueRub;
+    }
+    // итоговая сумма
+    return {
+      amount: subtotal.amount - discountAmount,
+      currency: "RUB",
+    };
+  }
+}
